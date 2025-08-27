@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <title>Firmenspiel</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    body { font-family: Arial, sans-serif; margin:0; padding:16px; background:#f9f9f9; }
+    .box { border:2px solid #007acc; border-radius:10px; background:#fff; padding:14px; margin-bottom:16px; }
+    .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-bottom:8px; }
+    input, select { padding:10px; border:1px solid #ccc; border-radius:8px; font-size:1rem; }
+    input { width:120px; }
+    button { padding:10px 16px; border:1px solid #007acc; border-radius:8px; background:#007acc; color:#fff; font-size:1rem; cursor:pointer; }
+    button:disabled { opacity:.5 }
+    #chart { max-height:200px; }
+    .tabs { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+    .tab { padding:8px 12px; border:1px solid #007acc; border-radius:8px; background:#eef6ff; cursor:pointer; font-size:1rem; }
+    .tab.active { background:#007acc; color:#fff; }
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+
+<h1>Firmenspiel</h1>
+
+<!-- Lobby -->
+<div id="lobby" class="box">
+  <h2>Lobby</h2>
+  <p>Wählt 4–6 Spieler und ihre Firmen:</p>
+  <div id="playerSetup"></div>
+  <div class="row">
+    <button type="button" onclick="addPlayer()">+ Spieler hinzufügen</button>
+    <button type="button" onclick="resetLobby()">Zurücksetzen</button>
+    <div style="flex:1"></div>
+    <button type="button" id="startBtn" onclick="startGame()" disabled>Spiel starten</button>
+  </div>
+</div>
+
+<!-- Spiel -->
+<div id="game" class="hidden">
+  <div class="box">
+    <h2 id="companyName">Firma</h2>
+    <p>Spieler: <span id="playerName"></span></p>
+    <p><strong>Kapital:</strong> <span id="capital">0</span> CHF</p>
+    <div class="row">
+      <input type="number" id="capitalInput" value="100">
+      <button type="button" onclick="updateCapital(true)">+ Betrag</button>
+      <button type="button" onclick="updateCapital(false)">– Betrag</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Wertentwicklung</h3>
+    <canvas id="chart"></canvas>
+    <div class="row" style="margin-top:8px">
+      <input type="number" id="valueInput" value="500">
+      <button type="button" onclick="addValue(true)">+ Wert</button>
+      <button type="button" onclick="addValue(false)">– Wert</button>
+    </div>
+  </div>
+
+  <div class="box">
+    <h3>Firma wechseln</h3>
+    <div class="tabs" id="tabs"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const ALL_COMPANIES = ["BMW","Mercedes","Ferrari","Audi","Porsche","Lamborghini"];
+let players=[]; // {name, company}
+let companiesData={};
+let current=0;
+let chart;
+
+// ----- Lobby -----
+function renderLobby(){
+  const div=document.getElementById("playerSetup");
+  div.innerHTML="";
+  players.forEach((p,i)=>{
+    const row=document.createElement("div");
+    row.className="row";
+
+    const nameInput=document.createElement("input");
+    nameInput.type="text";
+    nameInput.value=p.name;
+    nameInput.placeholder="Spielername";
+    nameInput.oninput=function(){ players[i].name=this.value; checkStart(); };
+
+    const select=document.createElement("select");
+    const empty=document.createElement("option");
+    empty.value=""; empty.textContent="— Firma wählen —";
+    select.appendChild(empty);
+
+    const taken=new Set(players.map(x=>x.company).filter(Boolean));
+    ALL_COMPANIES.forEach(c=>{
+      const opt=document.createElement("option");
+      opt.value=c; opt.textContent=c;
+      if(p.company===c) opt.selected=true;
+      if(taken.has(c)&&p.company!==c) opt.disabled=true;
+      select.appendChild(opt);
+    });
+    select.onchange=function(){ players[i].company=this.value; renderLobby(); checkStart(); };
+
+    const del=document.createElement("button");
+    del.type="button"; del.textContent="✕";
+    del.onclick=function(){ players.splice(i,1); renderLobby(); checkStart(); };
+
+    row.appendChild(nameInput);
+    row.appendChild(select);
+    row.appendChild(del);
+    div.appendChild(row);
+  });
+  checkStart();
+}
+function addPlayer(){ if(players.length<6){ players.push({name:"Spieler "+(players.length+1), company:""}); renderLobby(); }}
+function resetLobby(){ players=[]; for(let i=0;i<4;i++) addPlayer(); }
+function checkStart(){
+  const filled=players.filter(p=>p.name.trim()&&p.company).length;
+  const unique=new Set(players.map(p=>p.company).filter(Boolean)).size;
+  document.getElementById("startBtn").disabled=!(filled>=4 && filled===unique);
+}
+function startGame(){
+  companiesData={};
+  players.filter(p=>p.company).forEach(p=>{
+    companiesData[p.company]={player:p.name,capital:1000,values:[10000]};
+  });
+  current=0;
+  document.getElementById("lobby").classList.add("hidden");
+  document.getElementById("game").classList.remove("hidden");
+  renderTabs();
+  renderGame();
+}
+
+// ----- Spiel -----
+function renderTabs(){
+  const div=document.getElementById("tabs");
+  div.innerHTML="";
+  Object.keys(companiesData).forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.type="button";
+    b.className="tab"+(i===current?" active":"");
+    b.textContent=c;
+    b.onclick=function(){ current=i; renderGame(); };
+    div.appendChild(b);
+  });
+}
+function renderGame(){
+  const keys=Object.keys(companiesData);
+  const c=keys[current];
+  const data=companiesData[c];
+  document.getElementById("companyName").textContent="Firma: "+c;
+  document.getElementById("playerName").textContent=data.player;
+  document.getElementById("capital").textContent=data.capital;
+
+  const values=data.values;
+  if(chart) chart.destroy();
+  const ctx=document.getElementById("chart").getContext("2d");
+  chart=new Chart(ctx,{
+    type:"line",
+    data:{ labels:values.map((_,i)=>i+1),
+           datasets:[{data:values,borderWidth:2,pointRadius:3,
+                      borderColor:"green",tension:0.25,
+                      segment:{borderColor:ctx=>ctx.p0.parsed.y>ctx.p1.parsed.y?'red':'green'}}]},
+    options:{ responsive:true, maintainAspectRatio:false,
+              scales:{ y:{ beginAtZero:true } }, plugins:{legend:{display:false}} }
+  });
+}
+function updateCapital(isPlus){
+  const val=parseInt(document.getElementById("capitalInput").value)||0;
+  const keys=Object.keys(companiesData); const c=keys[current];
+  companiesData[c].capital += isPlus?val:-val;
+  renderGame();
+}
+function addValue(isPlus){
+  const val=parseInt(document.getElementById("valueInput").value)||0;
+  const keys=Object.keys(companiesData); const c=keys[current];
+  const arr=companiesData[c].values;
+  arr.push(arr[arr.length-1]+(isPlus?val:-val));
+  renderGame();
+}
+
+// ----- Init mit 4 Spielern -----
+players = [
+  {name:"Spieler 1", company:""},
+  {name:"Spieler 2", company:""},
+  {name:"Spieler 3", company:""},
+  {name:"Spieler 4", company:""}
+];
+renderLobby();
+</script>
+</body>
+</html>
+
